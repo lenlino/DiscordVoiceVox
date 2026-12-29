@@ -3634,14 +3634,25 @@ def is_zh(in_str):
     """
     return (set(in_str) - set(in_str.encode('sjis','ignore').decode('sjis'))) != set([])
 
+ROMAJI = re.compile(r"(?:(?:[kstcnhmyrwgzdbpfj]|ch|sh|ts|[kgnhbpmrstzjdc]y)?[aiueo]|n|([kstpcgdbzjf])(?=\1))+")
+# ローマ字とも読めるが英語として扱う単語
+ENGLISH_WORDS = {"youtube", "amazon", "wifi", "meme", "emote"}
+
+
+def is_english_word(word):
+    lower = word.lower()
+    return (len(word) == 1 or lower in ENGLISH_WORDS or bool(alkana.get_kana(lower))
+            or word.isupper() and len(word) <= 3 or not ROMAJI.fullmatch(lower))
+
+
 def is_lighttone_native(text):
     """英語だけ・韓国語だけの文か。日本語が混ざる文やローマ字は日本語として読む"""
-    if re.search("[ぁ-ヿ一-龯々]|w{4,}", text):
+    if re.search(r"[ぁ-ヿ一-龯々]|w{4,}|\bw+\b", text):
         return False
     words = re.findall(r"(?<![a-zA-Z]['’])\b[a-zA-Z]+", text)
     if re.search("[ㄱ-ㅎㅏ-ㅣ가-힣]", text):
         return not words
-    return any(len(w) > 1 for w in words) and all(len(w) == 1 or alkana.get_kana(w.lower()) for w in words)
+    return any(len(w) > 1 for w in words) and all(is_english_word(w) for w in words)
 
 
 async def honyaku_and_ikaryaku(lang, output, voice_id, member_id, guild_id, is_premium, actual_limit, is_translate):
