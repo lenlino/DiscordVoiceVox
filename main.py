@@ -3348,6 +3348,7 @@ async def yomiage(member, guild, text: str, no_read_name=False):
             return
 
         split_output = output.split("#%&$")
+        wav_files = set()
 
         if is_premium:
             for i in range(len(split_output)):
@@ -3358,8 +3359,10 @@ async def yomiage(member, guild, text: str, no_read_name=False):
                               f"/9686/{split_text}")
                 if split_text.endswith(".wav") and os.path.isfile(voice_path):
                     split_output[i] = split_text
+                    wav_files.add(split_output[i])
                 elif split_text.endswith(".wav") and os.path.isfile(voice_global_path):
                     split_output[i] = f"global_{split_text}"
+                    wav_files.add(split_output[i])
                 else:
                     split_output[i] = await honyaku_and_ikaryaku(lang, split_output[i], voice_id, member.id, guild.id,
                                                                  is_premium, actual_limit, is_translate)
@@ -3409,7 +3412,7 @@ async def yomiage(member, guild, text: str, no_read_name=False):
         for gen_text in output_list:
             if gen_text == "":
                 continue
-            if gen_text.endswith(".wav"):
+            if gen_text in wav_files:
                 if gen_text.startswith("global_"):
                     actual_name = os.path.basename(gen_text[len("global_"):].replace("\\", "/"))
                     filename = (f"{user_dict_loc}/audio_data"
@@ -3638,7 +3641,7 @@ def is_zh(in_str):
     """
     return (set(in_str) - set(in_str.encode('sjis','ignore').decode('sjis'))) != set([])
 
-ROMAJI = re.compile(r"(?:(?:[kstcnhmyrwgzdbpfj]|ch|sh|ts|[kgnhbpmrstzjdc]y)?[aiueo]|n|([kstpcgdbzjf])(?=\1))+")
+ROMAJI = re.compile(r"(?:(?:[kstcnhmyrwgzdbpfj]|ch|sh|ts|[kgnhbpmrstzjdc]y)?[aiueo]|n(?!y?[aiueo])|([kstpcgdbzjf])(?=\1))+")
 # ローマ字とも読めるが英語として扱う単語
 ENGLISH_WORDS = {"youtube", "amazon", "wifi", "meme", "emote"}
 
