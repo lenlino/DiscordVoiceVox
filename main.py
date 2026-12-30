@@ -32,7 +32,7 @@ import lavalink
 import stripe
 import websockets
 from aiohttp import FormData, ClientTimeout
-from lavalink import ClientError, NodeDisconnectedEvent, NodeReadyEvent
+from lavalink import ClientError, NodeDisconnectedEvent, NodeReadyEvent, TrackExceptionEvent
 from requests import ReadTimeout
 from ko2kana import toKana
 from dotenv import load_dotenv
@@ -63,6 +63,7 @@ sharevox_host = os.environ.get("SHAREVOX_HOST", "127.0.0.1:50025")
 aivoice_host = os.environ.get("AIVOICE_HOST", "127.0.0.1:8001")
 aivis_host = os.environ.get("AIVIS_HOST", "127.0.0.1:8001")
 aques_host = os.environ.get("AQUES_HOST", "127.0.0.1:8001")
+lighttone_host = os.environ.get("LIGHTTONE_HOST", "127.0.0.1:50101")
 lavalink_host_list = os.environ.get("LAVALINK_HOST", "http://127.0.0.1:2333").split(",")
 lavalink_uploader = os.environ.get("LAVALINK_UPLOADER", None)
 use_lavalink_upload: bool = bool(os.getenv("USE_LAVALINK_UPLOAD", "True") == "True")
@@ -343,6 +344,8 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
         return player
 
     async def on_voice_server_update(self, data):
+        if not data.get('endpoint'):
+            return
         # the data needs to be transformed before being handed down to
         # voice_update_handler
         lavalink_data = {
@@ -351,8 +354,8 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
         }
         try:
             await self.lavalink.voice_update_handler(lavalink_data)
-        except lavalink.errors.RequestError as e:
-            logger.warning(f"Lavalink voice update failed (guild={self.guild_id}): {e}. Destroying stale player.")
+        except (lavalink.errors.RequestError, asyncio.TimeoutError, aiohttp.ClientError) as e:
+            logger.warning(f"Lavalink voice update failed (guild={self.guild_id} endpoint={data.get('endpoint')!r}): {e!r}. Destroying stale player.")
             try:
                 await self._destroy()
             except Exception:
@@ -516,6 +519,9 @@ async def _ll_on_node_disconnected(event):
     except Exception as e:
         logger.error(f'Lavalink node disconnect hook error: {e}')
 
+async def _ll_on_track_exception(event):
+    logger.error(f"再生失敗: guild={event.player.guild_id} {(event.message or '')[:60]} / {event.cause}")
+
 async def connect_nodes():
     """Connect to our Lavalink nodes."""
     if is_lavalink is False:
@@ -531,6 +537,7 @@ async def connect_nodes():
         try:
             bot.lavalink.add_event_hook(_ll_on_node_ready, event=NodeReadyEvent)
             bot.lavalink.add_event_hook(_ll_on_node_disconnected, event=NodeDisconnectedEvent)
+            bot.lavalink.add_event_hook(_ll_on_track_exception, event=TrackExceptionEvent)
             setattr(bot, '_ll_hooks_registered', True)
         except Exception as e:
             logger.error(f'Failed to register lavalink hooks: {e}')
@@ -659,6 +666,21 @@ async def init_voice_list():
             print("Aivis接続なし")
         try:
             async with session.get(
+                f'http://{lighttone_host}/speakers',
+                headers=headers,
+                timeout=10
+            ) as response3:
+                json2: list = await response3.json()
+                for voice_info in json2:
+                    voice_info["name"] = "LightTone:" + voice_info["name"]
+                    for style_info in voice_info["styles"]:
+                        style_info["id"] += 6000
+
+                json.extend(json2)
+        except:
+            print("LightTone接続なし")
+        try:
+            async with session.get(
                 f'http://{coeiroink_host}/speakers',
                 headers=headers,
                 timeout=10
@@ -765,12 +787,14 @@ class VoiceSelectView2(discord.ui.Select):
             color=discord.Colour.brand_green(),
         )
         is_premium: bool = str(interaction.user.id) in premium_user_list
-        if (1000 <= id < 2000 or id >= 4000) and is_premium is not True:
+        if not await can_use_voice(id, interaction.user.id, interaction.guild_id):
             embed = discord.Embed(
                 title="**Error**",
                 description=f"この音声は[プレミアムプラン](https://lenlino.com/?page_id=2510)限定です",
                 color=discord.Colour.brand_red(),
             )
+            if 5000 > int(id) >= 4000:
+                embed.description = f"AquesTalk: {AQUES_FREE_NOTE}"
             await interaction.response.send_message(embed=embed)
             await interaction.message.delete()
             return
@@ -778,7 +802,11 @@ class VoiceSelectView2(discord.ui.Select):
             await setdatabase(interaction.user.id, "voiceid", str(id))
         if 4000 > int(id) >= 3000:
             embed.description = f"**{self.name}({self.values[0]})** id:{id}に変更したのだ\n**A.I.VOICEは録音・配信での利用はできません**"
-        elif int(id) not in free_voice_list and is_premium is not True:
+        elif 5000 > int(id) >= 4000:
+            embed.description = f"**{self.name}({self.values[0]})** id:{id}に変更したのだ\n**AquesTalkは録音した音声を商用使用する場合、[使用ライセンス](https://store.a-quest.com/items/7413986)が必要です**"
+            if is_premium is not True:
+                embed.description += f"\n{AQUES_FREE_NOTE}"
+        elif int(id) not in free_voice_list and is_premium is not True and 1000 > int(id):
             embed.description = f"**{self.name}({self.values[0]})** id:{id}に変更したのだ\n(この音声は無料プランでは混雑時、ずんだもんに切り替わります)"
         #print(f"**{self.name}({self.values[0]})**")
         await interaction.response.send_message(embed=embed)
@@ -1239,12 +1267,14 @@ async def set_command(ctx, key: discord.Option(str, choices=[
                 print(f"**errorid**")
                 await ctx.send_followup(embed=embed)
                 return
-            elif (2000 > int(value) >= 1000 or int(value) >= 4000) and is_premium is not True:
+            elif not await can_use_voice(value, ctx.author.id, ctx.guild_id):
                 embed = discord.Embed(
                     title="**Error**",
                     description=f"この音声は[プレミアムプラン](https://lenlino.com/?page_id=2510)限定なのだ",
                     color=discord.Colour.brand_red(),
                 )
+                if 5000 > int(value) >= 4000:
+                    embed.description = f"AquesTalk: {AQUES_FREE_NOTE}"
                 print(f"**errorvoice**")
                 await ctx.send_followup(embed=embed)
                 return
@@ -1277,6 +1307,8 @@ async def set_command(ctx, key: discord.Option(str, choices=[
                 embed.description = f"**{name}** id:{value}に変更したのだ\n**A.I.VOICEは録音・配信での利用はできません**"
             elif 5000 > int(value) >= 4000:
                 embed.description = f"**{name}** id:{value}に変更したのだ\n**AquesTalkは録音した音声を商用使用する場合、[使用ライセンス](https://store.a-quest.com/items/7413986)が必要です**"
+                if is_premium is not True:
+                    embed.description += f"\n{AQUES_FREE_NOTE}"
             elif int(value) not in free_voice_list and is_premium is not True and 1000 > int(value):
                 embed.description = f"**{name}** id:{value}に変更したのだ\n(この音声は無料プランでは混雑時、ずんだもんに切り替わります)"
             await ctx.send_followup(embed=embed)
@@ -2013,8 +2045,7 @@ async def setvc(ctx, voiceid: discord.Option(required=False, input_type=str,
                                       color=discord.Colour.brand_red())
                 await ctx.send_followup(embed=embed)
                 return
-            target_is_premium = str(target_user.id) in premium_user_list
-            if (2000 > int(voice_val) >= 1000 or int(voice_val) >= 4000) and target_is_premium is False:
+            if not await can_use_voice(voice_val, target_user.id, ctx.guild_id):
                 embed = discord.Embed(title="**Error**",
                                       description="この音声は対象メンバーが[プレミアムプラン](https://lenlino.com/?page_id=2510)の場合のみ設定できます。",
                                       color=discord.Colour.brand_red())
@@ -2089,12 +2120,14 @@ async def setvc(ctx, voiceid: discord.Option(required=False, input_type=str,
 
 
 
-    if (2000 > int(voiceid) >= 1000 or int(voiceid) >= 4000) and is_premium is False:
+    if not await can_use_voice(voiceid, ctx.author.id, ctx.guild_id):
         embed = discord.Embed(
             title="**Error**",
             description=f"この音声は[プレミアムプラン](https://lenlino.com/?page_id=2510)限定です。",
             color=discord.Colour.brand_red(),
         )
+        if 5000 > int(voiceid) >= 4000:
+            embed.description = f"AquesTalk: {AQUES_FREE_NOTE}"
         print(f"**errorvoice**")
         await ctx.send_followup(embed=embed)
         return
@@ -2127,6 +2160,8 @@ async def setvc(ctx, voiceid: discord.Option(required=False, input_type=str,
         embed.description = f"**{name}** id:{voiceid}に変更したのだ\n**A.I.VOICEは録音・配信での利用はできません**"
     elif 5000 > int(voiceid) >= 4000:
         embed.description = f"**{name}** id:{voiceid}に変更したのだ\n**AquesTalkは録音した音声を商用使用する場合、[使用ライセンス](https://store.a-quest.com/items/7413986)が必要です**"
+        if is_premium is not True:
+            embed.description += f"\n{AQUES_FREE_NOTE}"
     elif int(voiceid) not in free_voice_list and is_premium is not True and 1000 > int(voiceid):
         embed.description = f"**{name}** id:{voiceid}に変更したのだ\n(この音声は無料プランでは混雑時、ずんだもんに切り替わります．[プレミアムプラン](https://lenlino.com/?page_id=2510))"
     #print(f"**{name}**")
@@ -2782,9 +2817,12 @@ async def setdatabase(userid, id, value, table="voice"):
 
 async def text2wav(text, voiceid, is_premium: bool, speed="100", pitch="0", guild_id="0", is_self_upload=False):
 
-    if voiceid >= 6000:
+    if voiceid >= 7000:
         target_host = f"{coeiroink_host}"
         voiceid -= 1000
+    elif voiceid >= 6000:
+        target_host = f"{lighttone_host}"
+        voiceid -= 6000
     elif voiceid >= 5000:
         target_host = f"{aivis_host}"
         voiceid -= 5000
@@ -2859,6 +2897,8 @@ async def generate_wav(text, speaker=1, filepath=None, target_host='localhost', 
         elif aivoice_host == target_host:
             return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath, is_self_upload=is_self_upload)
         elif aivis_host == target_host:
+            return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath, query_host=target_host, is_self_upload=is_self_upload)
+        elif lighttone_host == target_host:
             return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath, query_host=target_host, is_self_upload=is_self_upload)
         elif aques_host == target_host:
             return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath, query_host=query_host, is_self_upload=is_self_upload)
@@ -3272,6 +3312,10 @@ async def yomiage(member, guild, text: str, no_read_name=False):
         mute_voices = row_get(g_row, "mute_voice", [])
         if mute_voices and current_voice_int in mute_voices:
             voice_id = 3
+        # 声の設定は全サーバー共通なので、AquesTalkは読み上げ時にも確認する
+        elif 5000 > current_voice_int >= 4000 and not is_premium \
+                and not await can_use_voice(current_voice_int, member.id, guild.id):
+            voice_id = 3
 
         if lang == "ko":
             output = re.sub(pattern, lambda m: url_site_name(m.group()) + " 유알엘", output)
@@ -3594,6 +3638,27 @@ def is_zh(in_str):
     """
     return (set(in_str) - set(in_str.encode('sjis','ignore').decode('sjis'))) != set([])
 
+ROMAJI = re.compile(r"(?:(?:[kstcnhmyrwgzdbpfj]|ch|sh|ts|[kgnhbpmrstzjdc]y)?[aiueo]|n|([kstpcgdbzjf])(?=\1))+")
+# ローマ字とも読めるが英語として扱う単語
+ENGLISH_WORDS = {"youtube", "amazon", "wifi", "meme", "emote"}
+
+
+def is_english_word(word):
+    lower = word.lower()
+    return (len(word) == 1 or lower in ENGLISH_WORDS or bool(alkana.get_kana(lower))
+            or word.isupper() and len(word) <= 3 or not ROMAJI.fullmatch(lower))
+
+
+def is_lighttone_native(text):
+    """英語だけ・韓国語だけの文か。日本語が混ざる文やローマ字は日本語として読む"""
+    if re.search(r"[ぁ-ヿ一-龯々]|w{4,}|\bw+\b", text):
+        return False
+    words = re.findall(r"(?<![a-zA-Z]['’])\b[a-zA-Z]+", text)
+    if re.search("[ㄱ-ㅎㅏ-ㅣ가-힣]", text):
+        return not words
+    return any(len(w) > 1 for w in words) and all(is_english_word(w) for w in words)
+
+
 async def honyaku_and_ikaryaku(lang, output, voice_id, member_id, guild_id, is_premium, actual_limit, is_translate):
     if lang == "ko":
 
@@ -3611,14 +3676,20 @@ async def honyaku_and_ikaryaku(lang, output, voice_id, member_id, guild_id, is_p
                     output = output[:100] + "이하 약어"
             else:
                 output = output[:50] + "이하 약어"
-        output = toKana(output)
-        output = output.replace(" ", "")
+        if not (7000 > int(voice_id) >= 6000 and is_lighttone_native(output)):
+            output = toKana(output)
+            output = output.replace(" ", "")
     elif lang == "ja":
         if (is_translate and (re.match("[ぁ-んァ-ヶー一-龯]", output) is None or is_zh(output))
             and await is_premium_check(guild_id, 300)):
             #print(output)
             output = await asyncio.to_thread(ts.translate_text, output, to_language="ja")
             #print("翻訳")
+
+        if 7000 > int(voice_id) >= 6000:
+            if is_lighttone_native(output):
+                return output[:actual_limit]
+            output = re.sub("[ㄱ-ㅎㅏ-ㅣ가-힣]+", lambda m: toKana(m.group()), output)
 
         if re.search("[a-zA-Z]", output):
             output = re.sub("[a-zA-Z]+", lambda m: alkana.get_kana(m.group()) or m.group(), output)
@@ -4710,6 +4781,21 @@ def toLowerCase(text):
     text = unicodedata.normalize('NFKC', text)
     text = text.lower()
     return text
+
+
+AQUES_FREE_NOTE = "無料ユーザーはプレミアムサーバーでのみ利用できます。[プレミアムプラン](https://lenlino.com/?page_id=2510)"
+
+
+async def can_use_voice(voice_id, user_id, guild_id):
+    """COEIROINK・Aivisはプレミアムユーザーのみ、AquesTalkはプレミアムサーバーなら誰でも使える"""
+    voice_id = int(voice_id)
+    if voice_id < 1000 or 2000 <= voice_id < 4000 or 6000 <= voice_id < 7000:
+        return True
+    if str(user_id) in premium_user_list:
+        return True
+    if 4000 <= voice_id < 5000 and guild_id is not None:
+        return guild_id in premium_server_list or await is_premium_check(guild_id, 100)
+    return False
 
 
 async def is_premium_check(id, value):
