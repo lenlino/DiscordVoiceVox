@@ -32,7 +32,7 @@ import lavalink
 import stripe
 import websockets
 from aiohttp import FormData, ClientTimeout
-from lavalink import ClientError, NodeDisconnectedEvent, NodeReadyEvent
+from lavalink import ClientError, NodeDisconnectedEvent, NodeReadyEvent, TrackExceptionEvent
 from requests import ReadTimeout
 from ko2kana import toKana
 from dotenv import load_dotenv
@@ -344,7 +344,7 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
         return player
 
     async def on_voice_server_update(self, data):
-        if data.get('endpoint') is None:
+        if not data.get('endpoint'):
             return
         # the data needs to be transformed before being handed down to
         # voice_update_handler
@@ -355,7 +355,7 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
         try:
             await self.lavalink.voice_update_handler(lavalink_data)
         except (lavalink.errors.RequestError, asyncio.TimeoutError, aiohttp.ClientError) as e:
-            logger.warning(f"Lavalink voice update failed (guild={self.guild_id}): {e!r}. Destroying stale player.")
+            logger.warning(f"Lavalink voice update failed (guild={self.guild_id} endpoint={data.get('endpoint')!r}): {e!r}. Destroying stale player.")
             try:
                 await self._destroy()
             except Exception:
@@ -519,6 +519,9 @@ async def _ll_on_node_disconnected(event):
     except Exception as e:
         logger.error(f'Lavalink node disconnect hook error: {e}')
 
+async def _ll_on_track_exception(event):
+    logger.error(f"再生失敗: guild={event.player.guild_id} {(event.message or '')[:60]} / {event.cause}")
+
 async def connect_nodes():
     """Connect to our Lavalink nodes."""
     if is_lavalink is False:
@@ -534,6 +537,7 @@ async def connect_nodes():
         try:
             bot.lavalink.add_event_hook(_ll_on_node_ready, event=NodeReadyEvent)
             bot.lavalink.add_event_hook(_ll_on_node_disconnected, event=NodeDisconnectedEvent)
+            bot.lavalink.add_event_hook(_ll_on_track_exception, event=TrackExceptionEvent)
             setattr(bot, '_ll_hooks_registered', True)
         except Exception as e:
             logger.error(f'Failed to register lavalink hooks: {e}')
