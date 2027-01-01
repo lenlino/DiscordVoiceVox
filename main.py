@@ -65,9 +65,12 @@ aivis_host = os.environ.get("AIVIS_HOST", "127.0.0.1:8001")
 aques_host = os.environ.get("AQUES_HOST", "127.0.0.1:8001")
 lighttone_host = os.environ.get("LIGHTTONE_HOST", "127.0.0.1:50101")
 lavalink_host_list = os.environ.get("LAVALINK_HOST", "http://127.0.0.1:2333").split(",")
+lavalink_password = os.environ.get("LAVALINK_PASSWORD", "youshallnotpass")
 lavalink_uploader = os.environ.get("LAVALINK_UPLOADER", None)
 use_lavalink_upload: bool = bool(os.getenv("USE_LAVALINK_UPLOAD", "True") == "True")
 gpu_host = os.environ.get("GPU_HOST", host)
+# VOICEVOXの声だけの下準備先。AquesTalkは query_host のまま
+voicevox_query_host = os.environ.get("VOICEVOX_GPU_QUERY_HOST", query_host)
 check_count_id = os.environ.get("CHECK_STATS_COUNT_ID", None)
 check_premium_id = os.environ.get("CHECK_PREMIUM_ID", None)
 DictChannel = 1057517276674400336
@@ -97,6 +100,7 @@ DB_PASS = os.getenv("DB_PASS")
 tips_list = ["</setvc:1083939849381359697>で自分の声、速度、ピッチを変更できます",
              "[プレミアムプラン](https://lenlino.com/?page_id=2510)(月100円～)あります",
              "[要望・不具合募集中](https://forms.gle/1TvbqzHRz6Q1vSfq9)",
+             "[新規ボイスの録音協力募集中](https://lenlino.com/zunda-beta/myvoice/)",
              "使い方やコマンド一覧は[こちら](https://lenlino.com/?page_id=2171)",
              "音声が途切れる場合は音声チャンネル設定の地域を変更することで修正される場合があります",
              "[プレミアムプラン](https://lenlino.com/?page_id=2510)では開発版のずんだもんαが利用できます。追加は[BOT一覧](https://zunda.lenlino.com/bots)から可能です",
@@ -284,7 +288,7 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
                 print(f'{lavalink_host.split(":")[0].replace("http://", "")} {int(lavalink_host.split(":")[1])}')
                 self.client.lavalink.add_node(host=lavalink_host.split(":")[0].replace("http://", ""),
                                               port=int(lavalink_host.split(":")[1]),
-                                              password='youshallnotpass', region='us', name='default-node')
+                                              password=lavalink_password, region='us', name='default-node')
 
         # Create a shortcut to the Lavalink client here.
         self.lavalink = self.client.lavalink
@@ -548,7 +552,7 @@ async def connect_nodes():
         bot.lavalink.add_node(
             host=host_text.split(":")[0],
             port=int(host_text.split(":")[1]),
-            password='youshallnotpass',
+            password=lavalink_password,
             region='us',
             name='default-node'
         )
@@ -2907,7 +2911,7 @@ async def generate_wav(text, speaker=1, filepath=None, target_host='localhost', 
                 use_gpu_server = True
                 speaker = 3
             return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath,
-                                use_gpu_server=use_gpu_server, query_host=query_host, is_self_upload=is_self_upload)
+                                use_gpu_server=use_gpu_server, query_host=voicevox_query_host, is_self_upload=is_self_upload)
     except Exception as e:
         logger.error(f"音声生成中にエラーが発生しました: {e}")
         return "failed"
