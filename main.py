@@ -68,6 +68,8 @@ lavalink_host_list = os.environ.get("LAVALINK_HOST", "http://127.0.0.1:2333").sp
 lavalink_uploader = os.environ.get("LAVALINK_UPLOADER", None)
 use_lavalink_upload: bool = bool(os.getenv("USE_LAVALINK_UPLOAD", "True") == "True")
 gpu_host = os.environ.get("GPU_HOST", host)
+# VOICEVOXの声だけの下準備先。AquesTalkは query_host のまま
+voicevox_query_host = os.environ.get("VOICEVOX_GPU_QUERY_HOST", query_host)
 check_count_id = os.environ.get("CHECK_STATS_COUNT_ID", None)
 check_premium_id = os.environ.get("CHECK_PREMIUM_ID", None)
 DictChannel = 1057517276674400336
@@ -2907,7 +2909,7 @@ async def generate_wav(text, speaker=1, filepath=None, target_host='localhost', 
                 use_gpu_server = True
                 speaker = 3
             return await synthesis(target_host, conn, params, speed, pitch, len_limit, speaker, filepath,
-                                use_gpu_server=use_gpu_server, query_host=query_host, is_self_upload=is_self_upload)
+                                use_gpu_server=use_gpu_server, query_host=voicevox_query_host, is_self_upload=is_self_upload)
     except Exception as e:
         logger.error(f"音声生成中にエラーが発生しました: {e}")
         return "failed"
