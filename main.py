@@ -2350,7 +2350,10 @@ async def stop(message=None):
         color=discord.Colour.red(),
     )
     logger.warn(f"停止中... {message}")
-    await save_join_list()
+    try:
+        await save_join_list()
+    except Exception as e:
+        logger.error(f"参加リストの保存に失敗: {e!r}")
     channels = []
     for server_id, text_ch_id in vclist.copy().items():
         guild = bot.get_guild(server_id)
@@ -2517,7 +2520,8 @@ async def save_join_list():
     savelist = []
     for server_id, text_ch_id in vclist.copy().items():
         guild = bot.get_guild(server_id)
-        if guild.voice_client is None:
+        # 抜けたサーバーが vclist に残っていることがある
+        if guild is None or guild.voice_client is None:
             continue
         savelist.append({"guild": server_id, "text_ch_id": text_ch_id, "voice_ch_id": guild.voice_client.channel.id,
                          "is_premium": server_id in premium_guild_dict,
@@ -2589,8 +2593,9 @@ async def auto_join():
 
         for voice_channel in voice_channlel_list:
             if len(voice_channel.voice_states) <= 1:
-                await voice_channel.guild.voice_client.disconnect()
-                del vclist[voice_channel.guild.id]
+                if voice_channel.guild.voice_client is not None:
+                    await voice_channel.guild.voice_client.disconnect()
+                vclist.pop(voice_channel.guild.id, None)
                 logger.error(f"Auto Join No Player Disconnected from {voice_channel.guild.id}")
         print("自動再接続完了")
         print(vclist)
@@ -4247,7 +4252,12 @@ async def watch_stop_signal():
             json.dump({}, f)
     logger.info(f"停止シグナルの監視を開始: {path}")
 
-    async for _ in awatch(path):
+    async def changes():
+        yield  # 起動中に届いていたシグナルも確認する
+        async for _ in awatch(path):
+            yield
+
+    async for _ in changes():
         try:
             with open(path, encoding="utf-8") as f:
                 payload = json.load(f)
@@ -4286,10 +4296,17 @@ async def init_loop():
     bot.add_view(ActivateButtonView())
     bot.loop.create_task(connect_nodes())
     bot.loop.create_task(connect_websocket())
-    await updatedict()
+    # ここで止まると、下の変更監視や停止シグナルの監視が始まらない
+    try:
+        await updatedict()
+    except Exception as e:
+        logger.error(f"辞書の同期に失敗: {e!r}")
     premium_user_check_loop.start()
     await bot.wait_until_ready()
-    await auto_join()
+    try:
+        await auto_join()
+    except Exception as e:
+        logger.error(f"自動再接続に失敗: {e!r}")
     save_join_list_task.start()
 
     # コグの自動リロードとmain.pyの変更監視を開始
