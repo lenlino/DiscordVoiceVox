@@ -99,6 +99,7 @@ DB_PASS = os.getenv("DB_PASS")
 tips_list = ["</setvc:1083939849381359697>で自分の声、速度、ピッチを変更できます",
              "[プレミアムプラン](https://lenlino.com/?page_id=2510)(月100円～)あります",
              "[要望・不具合募集中](https://forms.gle/1TvbqzHRz6Q1vSfq9)",
+             "[新規ボイスの録音協力募集中](https://lenlino.com/zunda-beta/myvoice/)",
              "使い方やコマンド一覧は[こちら](https://lenlino.com/?page_id=2171)",
              "音声が途切れる場合は音声チャンネル設定の地域を変更することで修正される場合があります",
              "[プレミアムプラン](https://lenlino.com/?page_id=2510)では開発版のずんだもんαが利用できます。追加は[BOT一覧](https://zunda.lenlino.com/bots)から可能です",
