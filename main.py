@@ -65,6 +65,7 @@ aivis_host = os.environ.get("AIVIS_HOST", "127.0.0.1:8001")
 aques_host = os.environ.get("AQUES_HOST", "127.0.0.1:8001")
 lighttone_host = os.environ.get("LIGHTTONE_HOST", "127.0.0.1:50101")
 lavalink_host_list = os.environ.get("LAVALINK_HOST", "http://127.0.0.1:2333").split(",")
+lavalink_password = os.environ.get("LAVALINK_PASSWORD", "youshallnotpass")
 lavalink_uploader = os.environ.get("LAVALINK_UPLOADER", None)
 use_lavalink_upload: bool = bool(os.getenv("USE_LAVALINK_UPLOAD", "True") == "True")
 gpu_host = os.environ.get("GPU_HOST", host)
@@ -287,7 +288,7 @@ class LavalinkVoiceClient(discord.voice.VoiceProtocol):
                 print(f'{lavalink_host.split(":")[0].replace("http://", "")} {int(lavalink_host.split(":")[1])}')
                 self.client.lavalink.add_node(host=lavalink_host.split(":")[0].replace("http://", ""),
                                               port=int(lavalink_host.split(":")[1]),
-                                              password='youshallnotpass', region='us', name='default-node')
+                                              password=lavalink_password, region='us', name='default-node')
 
         # Create a shortcut to the Lavalink client here.
         self.lavalink = self.client.lavalink
@@ -551,7 +552,7 @@ async def connect_nodes():
         bot.lavalink.add_node(
             host=host_text.split(":")[0],
             port=int(host_text.split(":")[1]),
-            password='youshallnotpass',
+            password=lavalink_password,
             region='us',
             name='default-node'
         )
